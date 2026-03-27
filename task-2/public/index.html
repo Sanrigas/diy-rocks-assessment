@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html ng-app="activityFeed">
+<head>
+  <meta charset="UTF-8">
+  <title>Live Activity Feed</title>
+  <script src="https://ajax.googleapis.com/ajax/libs/angularjs/1.8.2/angular.min.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 700px;
+      margin: 40px auto;
+      padding: 0 20px;
+      background: #f5f5f5;
+    }
+
+    h1 { margin-bottom: 5px; }
+
+    /* --- Priority counts --- */
+    .counts {
+      display: flex;
+      gap: 15px;
+      margin: 15px 0;
+    }
+    .counts span {
+      padding: 5px 12px;
+      border-radius: 4px;
+      font-size: 14px;
+      font-weight: bold;
+    }
+    .count-high { background: #fdd; color: #a00; }
+    .count-normal { background: #def; color: #036; }
+    .count-low { background: #eee; color: #666; }
+
+    /* --- Form --- */
+    .form-section {
+      background: white;
+      padding: 15px;
+      border-radius: 6px;
+      margin-bottom: 20px;
+      border: 1px solid #ddd;
+    }
+    .form-section input,
+    .form-section select {
+      padding: 8px;
+      margin-right: 8px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+    }
+    .form-section button {
+      padding: 8px 16px;
+      background: #007bff;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .form-section button:hover { background: #0056b3; }
+
+    /* --- Error / status messages --- */
+    .error { color: #a00; margin: 10px 0; }
+    .success { color: #080; margin: 10px 0; }
+
+    /* --- Event list --- */
+    .event {
+      background: white;
+      padding: 12px 15px;
+      margin-bottom: 8px;
+      border-radius: 6px;
+      border-left: 5px solid #ccc;
+    }
+    .event-high { border-left-color: #d00; }
+    .event-normal { border-left-color: #007bff; }
+    .event-low { border-left-color: #aaa; }
+
+    .event-header {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+    .event-type { font-weight: bold; }
+    .event-time { color: #888; font-size: 13px; }
+    .event-priority {
+      display: inline-block;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 3px;
+      text-transform: uppercase;
+      font-weight: bold;
+    }
+    .priority-high { background: #fdd; color: #a00; }
+    .priority-normal { background: #def; color: #036; }
+    .priority-low { background: #eee; color: #666; }
+  </style>
+</head>
+<body ng-controller="FeedController">
+  <h1>Live Activity Feed</h1>
+
+  <!-- Priority counts -->
+  <div class="counts">
+    <span class="count-high">High: {{ counts.high }}</span>
+    <span class="count-normal">Normal: {{ counts.normal }}</span>
+    <span class="count-low">Low: {{ counts.low }}</span>
+  </div>
+
+  <!-- Submit new event form -->
+  <div class="form-section">
+    <input type="text" ng-model="newEvent.type" placeholder="Type (e.g. deploy)">
+    <input type="text" ng-model="newEvent.message" placeholder="Message">
+    <select ng-model="newEvent.priority">
+      <option value="">Priority...</option>
+      <option value="low">Low</option>
+      <option value="normal">Normal</option>
+      <option value="high">High</option>
+    </select>
+    <button ng-click="submitEvent()">Submit</button>
+    <div class="error" ng-if="formError">{{ formError }}</div>
+    <div class="success" ng-if="formSuccess">{{ formSuccess }}</div>
+  </div>
+
+  <!-- Event list -->
+  <div ng-if="events.length === 0" style="color: #888;">No events yet.</div>
+
+  <div ng-repeat="event in events track by event.id"
+       class="event event-{{ event.priority }}">
+    <div class="event-header">
+      <span class="event-type">{{ event.type }}</span>
+      <span class="event-time">{{ event.timestamp | date:'medium' }}</span>
+    </div>
+    <div>
+      {{ event.message }}
+      <span class="event-priority priority-{{ event.priority }}">{{ event.priority }}</span>
+    </div>
+  </div>
+
+  <script>
+    var app = angular.module('activityFeed', []);
+
+    app.controller('FeedController', function($scope, $http) {
+      $scope.events = [];
+      $scope.counts = { high: 0, normal: 0, low: 0 };
+      $scope.newEvent = { type: '', message: '', priority: '' };
+      $scope.formError = null;
+      $scope.formSuccess = null;
+
+      // Recalculate priority counts from the events list
+      function updateCounts() {
+        $scope.counts = { high: 0, normal: 0, low: 0 };
+        for (var i = 0; i < $scope.events.length; i++) {
+          var p = $scope.events[i].priority;
+          if ($scope.counts[p] !== undefined) {
+            $scope.counts[p]++;
+          }
+        }
+      }
+
+      // Load existing events on startup
+      $http.get('/events')
+        .then(function(response) {
+          $scope.events = response.data;
+          updateCounts();
+        })
+        .catch(function() {
+          $scope.formError = 'Failed to load events.';
+        });
+
+      // Connect to SSE stream for real-time updates
+      var source = new EventSource('/events/stream');
+      source.onmessage = function(msg) {
+        // $scope.$apply tells AngularJS "I changed data outside of Angular,
+        // please update the UI." SSE callbacks run outside Angular's awareness.
+        $scope.$apply(function() {
+          var event = JSON.parse(msg.data);
+          // Add new event at the top (newest first)
+          $scope.events.unshift(event);
+          updateCounts();
+        });
+      };
+
+      // Clean up SSE connection when the controller is destroyed
+      $scope.$on('$destroy', function() {
+        source.close();
+      });
+
+      // Submit a new event
+      $scope.submitEvent = function() {
+        $scope.formError = null;
+        $scope.formSuccess = null;
+
+        if (!$scope.newEvent.type || !$scope.newEvent.message || !$scope.newEvent.priority) {
+          $scope.formError = 'Please fill in all fields.';
+          return;
+        }
+
+        $http.post('/events', $scope.newEvent)
+          .then(function() {
+            $scope.formSuccess = 'Event submitted.';
+            $scope.newEvent = { type: '', message: '', priority: '' };
+          })
+          .catch(function(response) {
+            if (response.status === 429) {
+              $scope.formError = 'Buffer is full — only high-priority events remain and cannot be dropped.';
+            } else {
+              $scope.formError = 'Failed to submit event. Please try again.';
+            }
+          });
+      };
+    });
+  </script>
+</body>
+</html>

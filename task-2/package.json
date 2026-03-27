@@ -1,0 +1,12 @@
+{
+  "name": "activity-feed",
+  "version": "1.0.0",
+  "description": "Live activity feed with priority-based event buffering",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.0"
+  }
+}
